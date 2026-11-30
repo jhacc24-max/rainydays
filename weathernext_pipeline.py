@@ -88,11 +88,20 @@ def run_pipeline(
     # 1. Open-Meteo multi-model (10 free global NWP models)
     # ------------------------------------------------------------------
     try:
-        multi_df = fetch_open_meteo_multimodel(lat=lat, lon=lon, hours=hours)
+        multi_res = fetch_open_meteo_multimodel(lat=lat, lon=lon, hours=hours)
+        if isinstance(multi_res, tuple):
+            multi_df, multi_meta = multi_res
+        else:
+            multi_df, multi_meta = multi_res, {}
         rows_ok = len(multi_df) if multi_df is not None and not multi_df.empty else 0
-        sources_status["openMeteo"] = {"status": "ok", "rows": rows_ok}
+        sources_status["openMeteo"] = {
+            "status": "ok",
+            "rows": rows_ok,
+            **({"models": multi_meta.get("models")} if multi_meta.get("models") else {}),
+        }
         print(f"[open-meteo] multi-model: {rows_ok} rows", file=sys.stderr)
     except Exception as exc:
+        multi_df = None
         sources_status["openMeteo"] = {"status": "error", "error": str(exc)}
         print(f"[open-meteo] multi-model FAILED: {exc}", file=sys.stderr)
 
@@ -124,10 +133,15 @@ def run_pipeline(
     # 4. ECMWF Open Data (supplementary, non-blocking)
     # ------------------------------------------------------------------
     try:
-        ecmwf_df = fetch_ecmwf_opendata(hours=hours)
+        ecmwf_res = fetch_ecmwf_opendata(lat=lat, lon=lon, hours=hours)
+        if isinstance(ecmwf_res, tuple):
+            ecmwf_df, ecmwf_meta = ecmwf_res
+        else:
+            ecmwf_df, ecmwf_meta = ecmwf_res, {}
         rows_ok = len(ecmwf_df) if ecmwf_df is not None and not ecmwf_df.empty else 0
-        sources_status["ecmwfOpenData"] = {"status": "ok", "rows": rows_ok}
-        print(f"[ecmwf-opendata]: {rows_ok} rows", file=sys.stderr)
+        status_val = ecmwf_meta.get("status") or ("ok" if rows_ok else "empty")
+        sources_status["ecmwfOpenData"] = {"status": status_val, "rows": rows_ok}
+        print(f"[ecmwf-opendata]: status={status_val}, {rows_ok} rows", file=sys.stderr)
     except Exception as exc:
         sources_status["ecmwfOpenData"] = {"status": "error", "error": str(exc)}
         ecmwf_df = None
