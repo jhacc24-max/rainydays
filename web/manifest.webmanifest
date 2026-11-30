@@ -1,0 +1,17 @@
+{
+  "name": "Lluvia Trujillo",
+  "short_name": "LluviaTRU",
+  "description": "Pronóstico de lluvias multi-modelo 7 días para Trujillo, La Libertad, Perú",
+  "start_url": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#0b1220",
+  "theme_color": "#1e88e5",
+  "lang": "es",
+  "icons": [
+    {"src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable"},
+    {"src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"}
+  ],
+  "categories": ["weather", "utilities"],
+  "screenshots": []
+}
