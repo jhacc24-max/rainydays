@@ -1,7 +1,7 @@
 // Service Worker — Lluvia Trujillo PWA
 // Cache-first for app shell, network-first for data
 
-const CACHE_NAME = 'lluvia-tru-v2';
+const CACHE_NAME = 'lluvia-tru-v3';
 const APP_SHELL = [
   './',
   './index.html',
@@ -31,7 +31,7 @@ self.addEventListener('activate', e => {
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   // Network-first for data endpoints
-  if (url.pathname === '/forecast.json' || url.pathname === '/api/refresh') {
+  if (url.pathname.endsWith('/forecast.json') || url.pathname.endsWith('/api/refresh')) {
     e.respondWith(
       fetch(e.request)
         .then(r => {

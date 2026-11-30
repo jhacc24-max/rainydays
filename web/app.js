@@ -74,8 +74,8 @@ document.addEventListener('DOMContentLoaded', () => {
 async function loadForecast() {
   setRefreshStatus('⟳');
   try {
-    // 1. Try local server
-    const r = await fetch('/forecast.json', { cache: 'no-store' });
+    // 1. Try server / static forecast.json (relative path works on GitHub Pages too)
+    const r = await fetch('./forecast.json', { cache: 'no-store' });
     if (r.ok) {
       gData = await r.json();
       render();
@@ -99,15 +99,22 @@ async function refreshNow() {
   document.getElementById('btn-refresh').disabled = true;
   setRefreshStatus('<span class="spinning">⟳</span>');
   try {
-    const r = await fetch('/api/refresh', { method: 'POST' });
+    const r = await fetch('./api/refresh', { method: 'POST' });
     if (r.ok) {
       await loadForecast();
     } else {
-      await loadForecast();
+      // Static hosting (GitHub Pages) or no /api/refresh: fetch directly from Open-Meteo
+      gData = await buildForecastFromOpenMeteo();
+      saveHistoryToLocalStorage(gData);
+      gData.todayComparison = buildComparisonFromLocalStorage();
+      render();
     }
   } catch (_) {
     // Server not running — full fallback
-    await loadForecast();
+    gData = await buildForecastFromOpenMeteo();
+    saveHistoryToLocalStorage(gData);
+    gData.todayComparison = buildComparisonFromLocalStorage();
+    render();
   }
   document.getElementById('btn-refresh').disabled = false;
   setRefreshStatus('✓');
