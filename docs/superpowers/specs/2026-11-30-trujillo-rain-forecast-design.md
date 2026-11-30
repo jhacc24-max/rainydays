@@ -18,7 +18,8 @@ Mejorar el pipeline actual ([weathernext_pipeline.py](file:///c:/Users/jhacc/wet
    - **7 días** (0–168 h).
 2. **Actualización continua el mismo día y comparativa histórica**: cada ejecución guarda un historial compacto (`forecast_history.json`) para comparar lo que se pronosticaba ayer (o en la corrida previa) para el día de hoy frente a la última actualización de hoy.
 3. **Mapa interactivo de la zona de Trujillo** centrado en la ciudad y las quebradas/cuencas de riesgo hídrico (Trujillo Centro, Huanchaco, Víctor Larco, Moche/Salaverry, El Porvenir / Quebrada San Ildefonso, La Esperanza / Quebrada León, Laredo, Simbal y Virú), con capas de lluvia por horizonte/hora, relieve topográfico, satélite y radar en vivo.
-4. **Resiliencia sin bloqueos ni GPU**: funciona en Windows con Python estándar + librerías instaladas (`requests`, `pandas`, `ee`, `ecmwf-opendata`, `xarray`, `cfgrib`), degradando con gracia si Google Earth Engine o `eccodes` no están disponibles. *(No se incluye módulo de inferencia local de `NVIDIA/earth2studio` dado que el equipo no dispone de GPU NVIDIA).*
+4. **Instalable como aplicación en celular Android (PWA + modo autónomo)**: el frontend (`web/`) será una **Progressive Web App (PWA)** móvil-primero con `manifest.webmanifest`, Service Worker (`sw.js`), íconos y diseño táctil adaptable. Si se abre desde un hosting HTTPS estático (ej. GitHub Pages / Cloudflare / Vercel) o desde el servidor local, podrá instalarse en Android. Además, si el backend Python (`server.py`) no está disponible desde el celular, la app podrá consultar **Open-Meteo directamente desde el navegador** (CORS habilitado) y guardar su propio historial diario en `localStorage` para mantener la comparativa *ayer vs. hoy* y el pronóstico de **hoy / esta noche** sin depender de tener la PC encendida.
+5. **Resiliencia sin bloqueos ni GPU**: funciona en Windows con Python estándar + librerías instaladas (`requests`, `pandas`, `ee`, `ecmwf-opendata`, `xarray`, `cfgrib`), degradando con gracia si Google Earth Engine o `eccodes` no están disponibles. *(No se incluye módulo de inferencia local de `NVIDIA/earth2studio` dado que el equipo no dispone de GPU NVIDIA).*
 
 ---
 
@@ -41,9 +42,12 @@ c:\Users\jhacc\wether\
 │   ├── rain_summary.py          # Agregación de mm (media/P50/P90), ventanas horarias y consenso multi-modelo
 │   └── history.py               # Registro de corridas y cálculo de delta (ayer/previo vs. hoy)
 ├── web/
-│   ├── index.html               # Dashboard unificado + mapa Leaflet
-│   ├── styles.css               # Diseño oscuro/técnico limpio y responsivo
-│   └── app.js                   # Lógica de pestañas (Hoy, 1d, 3d, 5d, 7d), gráficos horarios, mapa y refresco
+│   ├── index.html               # Dashboard unificado + mapa Leaflet + meta tags PWA móvil
+│   ├── styles.css               # Diseño oscuro/técnico limpio y responsivo (mobile-first para Android)
+│   ├── app.js                   # Lógica de pestañas, gráficos, mapa, refresco vía server.py o directo Open-Meteo + historial localStorage
+│   ├── manifest.webmanifest     # Manifiesto PWA para instalación en Android ("Agregar a pantalla de inicio")
+│   ├── sw.js                    # Service Worker (caché de app shell + network-first para datos)
+│   └── icons/                   # Íconos PWA (192x192 y 512x512)
 └── tests/
     ├── test_rain_summary.py     # Tests de horizontes Hoy/1d/3d/5d/7d, ventanas horarias y consenso
     ├── test_ecmwf_and_gee.py    # Tests de diferencial tp de ECMWF y normalización Kelvin de GOES-19
@@ -118,10 +122,13 @@ Al generar `forecast.json`, se incluye `todayComparison`:
 
 ## 5. Mapa de Trujillo y Dashboard Web (`web/` y `server.py`)
 
-### 5.1. Servidor local (`server.py`)
-- Implementado con `http.server` de la librería estándar de Python (`--port 8080` por defecto).
-- Sirve archivos estáticos desde `web/` y `forecast.json` desde la raíz.
-- Expone `POST /api/refresh`: ejecuta el pipeline para actualizar `forecast.json` en caliente y devuelve el nuevo JSON (con bloqueo simple para evitar corridas simultáneas).
+### 5.1. Servidor local (`server.py`) y Modo PWA / Android
+- **Servidor local (`server.py`)**: implementado con `http.server` de la librería estándar de Python (`--host 0.0.0.0 --port 8080` configurable para acceso en red local o `localhost`). Sirve archivos estáticos desde `web/` y `forecast.json` desde la raíz, y expone `POST /api/refresh` para re-ejecutar el pipeline Python y devolver el JSON actualizado (con bloqueo simple contra corridas simultáneas).
+- **Instalación y operación autónoma en Android (PWA)**:
+  - Incluye `manifest.webmanifest`, íconos (`192x192` y `512x512`) y Service Worker (`sw.js`) con caché de interfaz y soporte offline de la última lectura.
+  - En Android Chrome, la instalación nativa como app ("Instalar aplicación") requiere servirse vía **HTTPS** (p. ej. desplegando la carpeta `web/` en GitHub Pages, Vercel, Netlify o Cloudflare Pages, o usando un túnel HTTPS al `server.py`). En `http://` de red local puede abrirse y agregarse como acceso directo, y con HTTPS se instala como app standalone completa.
+  - **Modo cliente autónomo**: al pulsar "Actualizar ahora" o en la carga automática, si `POST /api/refresh` o `forecast.json` no responden (por ejemplo, abriendo la PWA desde el celular sin la PC encendida), `app.js` consulta directamente la API pública de **Open-Meteo** (multi-modelo + ensemble + los 9 puntos de Trujillo) y persiste la comparativa diaria en `localStorage` del navegador.
+  - Diseño táctil optimizado para pantallas móviles: pestañas desplazables, mapa con altura adaptable y tarjetas apiladas sin desbordamiento horizontal.
 
 ### 5.2. Interfaz del Dashboard (`web/index.html`, `web/app.js`, `web/styles.css`)
 1. **Cabecera de estado**: última actualización en hora de Trujillo, fuentes activas (`ECMWF IFS`, `ECMWF AIFS`, `GFS`, `ICON`, y `WeatherNext 3`/`IMERG`/`GOES-19` si aplican), botón **"Actualizar ahora"** y selector de auto-refresco (ej. desactivado / cada 1 h / cada 3 h).
