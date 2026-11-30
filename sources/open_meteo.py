@@ -14,11 +14,30 @@ ENSEMBLE_URL = "https://ensemble-api.open-meteo.com/v1/ensemble"
 DEFAULT_TIMEOUT_S = 20
 LIMA_OFFSET = "-05:00"
 
+# All globally available free NWP models (no API key required, CC-BY 4.0):
+# USA: NOAA/GFS  |  Europe: ECMWF IFS + AIFS, DWD ICON, KNMI, Météo-France
+# Japan: JMA GSM  |  Australia: BOM ACCESS-G  |  UK: Met Office
+# Canada: CMC GEM
 MULTIMODEL_IDS = [
-    ("ecmwf_ifs025", "ecmwfIfsPrecip"),
-    ("ecmwf_aifs025", "ecmwfAifsPrecip"),
-    ("gfs_seamless", "gfsPrecip"),
-    ("icon_seamless", "iconPrecip"),
+    # United States
+    ("gfs_seamless", "gfsPrecip"),                 # NOAA GFS 0.25°
+    # Europe — ECMWF
+    ("ecmwf_ifs025", "ecmwfIfsPrecip"),            # ECMWF IFS ~9km
+    ("ecmwf_aifs025", "ecmwfAifsPrecip"),          # ECMWF AIFS (AI model)
+    # Europe — Germany
+    ("icon_seamless", "iconPrecip"),               # DWD ICON Global
+    # Europe — Netherlands
+    ("knmi_seamless", "knmiPrecip"),               # KNMI Harmonie-AROME
+    # Europe — France
+    ("meteofrance_seamless", "meteofrancePrecip"), # Météo-France ARPEGE
+    # Japan
+    ("jma_seamless", "jmaPrecip"),                 # JMA GSM
+    # Australia
+    ("bom_access_global", "bomPrecip"),            # BOM ACCESS-G
+    # United Kingdom
+    ("ukmo_seamless", "ukmoPrecip"),               # UK Met Office
+    # Canada
+    ("gem_seamless", "gemPrecip"),                 # CMC GEM
 ]
 
 TRUJILLO_ZONES = [
