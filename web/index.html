@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1e88e5">
+  <meta name="description" content="Pronóstico de lluvias multi-modelo 7 días para Trujillo, La Libertad, Perú">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="LluviaTRU">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="icon" type="image/png" href="icons/icon-192.png">
+
+  <!-- Leaflet CSS -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+
+  <link rel="stylesheet" href="styles.css">
+  <title>Lluvia Trujillo · 7 días</title>
+</head>
+<body>
+
+<!-- ══ Header ══════════════════════════════════════════════════════════════ -->
+<header>
+  <div class="header-title">
+    <h1>🌧 Trujillo · La Libertad</h1>
+    <div class="subtitle" id="last-updated">Cargando…</div>
+  </div>
+  <div class="header-actions">
+    <span id="refresh-status"></span>
+    <button class="primary" id="btn-refresh" onclick="refreshNow()">⟳ Actualizar</button>
+    <select id="auto-refresh-sel" onchange="setAutoRefresh(this.value)" title="Auto-actualización">
+      <option value="0">Auto: Off</option>
+      <option value="3600">Cada 1h</option>
+      <option value="10800" selected>Cada 3h</option>
+    </select>
+  </div>
+</header>
+
+<div id="offline-toast">📡 Sin conexión — mostrando caché</div>
+
+<!-- ══ Main ════════════════════════════════════════════════════════════════ -->
+<main>
+
+  <!-- ── Today card ──────────────────────────────────────────────────────── -->
+  <section class="card" id="today-card" style="grid-column:1/-1">
+    <div class="card-title">Hoy · <span id="today-date-label"></span></div>
+    <div class="today-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:.6rem">
+      <div class="today-metric">
+        <div class="value" id="today-mm">—</div>
+        <div class="unit">mm media hoy</div>
+        <div class="unit" id="today-p90" style="color:#ff9800"></div>
+      </div>
+      <div class="today-metric">
+        <div class="value" id="today-prob">—</div>
+        <div class="unit">% prob. máx.</div>
+      </div>
+      <div class="today-metric">
+        <div class="value" id="tonight-mm">—</div>
+        <div class="unit">mm esta noche</div>
+      </div>
+      <div class="today-metric">
+        <div id="today-trend-wrap">
+          <div class="comparison-badge badge-sin_historial" id="today-trend-badge">Sin historial</div>
+          <div class="unit mt-1" id="today-trend-label">vs ayer / pasada</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ── Horizon tabs ─────────────────────────────────────────────────────── -->
+  <section class="card tab-section" style="grid-column:1/-1">
+    <div class="tab-bar" id="tab-bar">
+      <button class="tab-btn active" data-period="today"  onclick="selectTab('today')">Hoy</button>
+      <button class="tab-btn"        data-period="1d"     onclick="selectTab('1d')">Mañana</button>
+      <button class="tab-btn"        data-period="3d"     onclick="selectTab('3d')">3 días</button>
+      <button class="tab-btn"        data-period="5d"     onclick="selectTab('5d')">5 días</button>
+      <button class="tab-btn"        data-period="7d"     onclick="selectTab('7d')">7 días</button>
+    </div>
+
+    <div id="horizon-detail" class="mt-2">
+      <!-- filled by app.js -->
+      <div class="horizon-stats" id="hz-stats"></div>
+      <div id="hz-windows" class="mt-1"></div>
+      <div id="hz-chart-wrap" class="mt-1">
+        <div class="card-title mt-2">Lluvia horaria</div>
+        <div id="rain-chart-wrap"><canvas id="rain-chart"></canvas></div>
+      </div>
+      <div class="mt-2" id="hz-models"></div>
+    </div>
+  </section>
+
+  <!-- ── Daily summary table ──────────────────────────────────────────────── -->
+  <section class="card" id="daily-section">
+    <div class="card-title">Resumen diario · 7 días</div>
+    <div id="daily-table-wrap" style="overflow-x:auto">
+      <table class="model-table" id="daily-table">
+        <thead>
+          <tr>
+            <th>Día</th><th>Media mm</th><th>P90 mm</th><th>Prob%</th>
+            <th>Horas lluvia</th><th>T°min</th><th>T°max</th><th>Viento</th><th>Consenso</th>
+          </tr>
+        </thead>
+        <tbody id="daily-tbody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ── Map ──────────────────────────────────────────────────────────────── -->
+  <section class="card" id="map-section" style="grid-column:1/-1">
+    <div class="card-title flex-row" style="justify-content:space-between">
+      <span>Mapa de zonas · Trujillo</span>
+      <span style="font-size:.72rem;color:var(--muted)" id="map-period-label">Hoy</span>
+    </div>
+    <div id="map-container"></div>
+    <div class="flex-row mt-1" style="gap:.5rem;font-size:.72rem;color:var(--muted)">
+      <span>Período mapa:</span>
+      <select id="map-period-sel" onchange="updateMapMarkers(this.value)" style="font-size:.72rem;padding:.2rem .4rem;min-height:28px">
+        <option value="today">Hoy</option>
+        <option value="tonight">Esta noche</option>
+        <option value="1d">Mañana</option>
+        <option value="3d">3 días</option>
+        <option value="5d">5 días</option>
+        <option value="7d">7 días</option>
+      </select>
+      <span>&#9679; &gt;5mm P90</span><span style="color:#ff9800">&#9679; 1–5mm</span>
+      <span style="color:#ffee58">&#9679; &lt;1mm</span><span style="color:#546e7a">&#9679; Sin lluvia</span>
+      <span style="color:#ef5350">▲ Quebrada</span>
+    </div>
+  </section>
+
+  <!-- ── Alerts ───────────────────────────────────────────────────────────── -->
+  <section class="card" id="alerts-section">
+    <div class="card-title">Alertas activas</div>
+    <div class="alerts-list" id="alerts-list"></div>
+  </section>
+
+  <!-- ── SENAMHI / External links ─────────────────────────────────────────── -->
+  <section class="card senamhi-section">
+    <div class="card-title">Recursos externos Perú (SENAMHI / Ambiand)</div>
+    <div class="senamhi-banner">
+      <span>🛰</span>
+      <div class="senamhi-links">
+        <a href="https://observatorio.senamhi.gob.pe/gestion-riesgo-desastres/aviso-lluvias-intensas-24h"
+           target="_blank" rel="noopener">
+          ⚠ Aviso lluvias intensas 24h →
+        </a>
+        <a href="https://observatorio.senamhi.gob.pe/#/radar"
+           target="_blank" rel="noopener">
+          📡 Radar meteorológico →
+        </a>
+        <a href="https://www.senamhi.gob.pe/?p=pronostico-detalle-local&loc=0010"
+           target="_blank" rel="noopener">
+          📋 Pronóstico Trujillo →
+        </a>
+        <a href="https://ambiand.com"
+           target="_blank" rel="noopener">
+          🌦 Ambiand (Ambiental Andina) →
+        </a>
+      </div>
+    </div>
+    <div class="mt-2">
+      <div class="card-title">Fuentes de datos</div>
+      <div class="sources-wrap" id="sources-status-wrap">—</div>
+    </div>
+    <div class="mt-2" style="font-size:.7rem;color:var(--muted);line-height:1.5">
+      Modelos: GFS (EE.UU) · ECMWF IFS+AIFS (Europa) · ICON (Alemania) · KNMI (Holanda)
+      · Météo-France · JMA (Japón) · BOM (Australia) · UKMO (UK) · GEM (Canadá)<br>
+      Datos vía <a href="https://open-meteo.com" target="_blank" rel="noopener" style="color:var(--accent2)">Open-Meteo</a>
+      (CC-BY 4.0) · 100% gratuito · Sin API key
+    </div>
+  </section>
+
+</main>
+
+<!-- Leaflet JS -->
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+<script src="app.js"></script>
+</body>
+</html>
