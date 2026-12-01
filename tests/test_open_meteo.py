@@ -40,14 +40,14 @@ class OpenMeteoSourceTests(unittest.TestCase):
         payload = {
             "hourly": {
                 "time": ["2026-11-30T14:00", "2026-11-30T15:00"],
-                "temperature_2m_ecmwf_ifs025": [22.0, 21.5],
-                "precipitation_ecmwf_ifs025": [0.4, 1.2],
-                "precipitation_probability_ecmwf_ifs025": [40, 80],
-                "wind_speed_10m_ecmwf_ifs025": [15.0, 18.0],
-                "temperature_2m_ecmwf_aifs025": [22.4, None],
-                "precipitation_ecmwf_aifs025": [0.8, None],
-                "precipitation_probability_ecmwf_aifs025": [50, None],
-                "wind_speed_10m_ecmwf_aifs025": [14.0, None],
+                "temperature_2m_ecmwf_ifs": [22.0, 21.5],
+                "precipitation_ecmwf_ifs": [0.4, 1.2],
+                "precipitation_probability_ecmwf_ifs": [40, 80],
+                "wind_speed_10m_ecmwf_ifs": [15.0, 18.0],
+                "temperature_2m_ecmwf_aifs025_single": [22.4, None],
+                "precipitation_ecmwf_aifs025_single": [0.8, None],
+                "precipitation_probability_ecmwf_aifs025_single": [50, None],
+                "wind_speed_10m_ecmwf_aifs025_single": [14.0, None],
                 "temperature_2m_gfs_seamless": [21.6, 21.1],
                 "precipitation_gfs_seamless": [0.0, 0.6],
                 "precipitation_probability_gfs_seamless": [10, 60],
@@ -73,6 +73,20 @@ class OpenMeteoSourceTests(unittest.TestCase):
         self.assertAlmostEqual(df.iloc[0]["gfsPrecip"], 0.0, places=2)
         self.assertAlmostEqual(df.iloc[0]["iconPrecip"], 0.4, places=2)
         self.assertEqual(meta["status"], "ok")
+
+    def test_independent_optional_feeds_join_by_timestamp(self):
+        session = MagicMock()
+        t1, t2 = "2026-11-30T06:00", "2026-11-30T07:00"
+        session.get.side_effect = [
+            FakeResponse({"hourly": {"time": [t1, t2], "precipitation_ecmwf_ifs": [0.1, 0.2]}}),
+            FakeResponse({"hourly": {"time": [t2], "precipitation": [0.4]}}),
+            FakeResponse({"hourly": {"time": [t1], "precipitation": [0.3], "cloud_cover_low": [90]}}),
+        ]
+        frame, meta = fetch_open_meteo_multimodel(-8.11, -79.05, session=session)
+        self.assertEqual(frame.iloc[1]["cmaPrecip"], 0.4)
+        self.assertEqual(frame.iloc[0]["wn3PrecipMean"], 0.3)
+        self.assertEqual(frame.iloc[0]["cloudCoverLow"], 90)
+        self.assertEqual(len(meta["models"]), 3)
 
     def test_fetch_open_meteo_ensemble_computes_percentiles_and_probability(self):
         # 5 members at t0: [0.0, 0.0, 0.2, 1.0, 2.0] -> mean=0.64, prob=60%, p50=0.2, p90=1.6

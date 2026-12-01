@@ -96,6 +96,9 @@ def merge_hourly_series(
                 "ecmwfAifsPrecip",
                 "gfsPrecip",
                 "iconPrecip",
+                "cmaPrecip",
+                "wn3PrecipMean",
+                "cloudCoverLow",
                 "knmiPrecip",
                 "meteofrancePrecip",
                 "jmaPrecip",
@@ -149,7 +152,7 @@ def merge_hourly_series(
 
         precip_prob = raw.get("precipProb")
         if precip_prob is None:
-            precip_prob = raw.get("wn3PrecipProb") or raw.get("precipProbModel") or (100 if precip_mean >= 0.1 else 0)
+            precip_prob = next((raw[k] for k in ("precipProbModel", "wn3PrecipProb") if raw.get(k) is not None), None)
 
         source_label = "weathernext3+multimodel" if wn3_p is not None else "open_meteo_multimodel"
 
@@ -159,8 +162,8 @@ def merge_hourly_series(
                 "tempMean": round(temp_mean, 2) if temp_mean is not None else None,
                 "tempP10": round(temp_mean - 0.8, 2) if temp_mean is not None else None,
                 "tempP90": round(temp_mean + 0.8, 2) if temp_mean is not None else None,
-                "precipProb": int(round(precip_prob)),
-                "precipMean": precip_mean,
+                "precipProb": int(round(precip_prob)) if precip_prob is not None else None,
+                "precipMean": precip_mean if blend_candidates else None,
                 "precipP10": round(precip_p10, 3),
                 "precipP50": round(precip_p50, 3),
                 "precipP90": round(precip_p90, 3),
@@ -169,6 +172,7 @@ def merge_hourly_series(
                 "ecmwfIfsPrecip": _safe_float(raw.get("ecmwfIfsPrecip")),
                 "ecmwfAifsPrecip": _safe_float(raw.get("ecmwfAifsPrecip")),
                 "gfsPrecip": _safe_float(raw.get("gfsPrecip")),
+                "cmaPrecip": _safe_float(raw.get("cmaPrecip")),
                 "iconPrecip": _safe_float(raw.get("iconPrecip")),
                 "knmiPrecip": _safe_float(raw.get("knmiPrecip")),
                 "meteofrancePrecip": _safe_float(raw.get("meteofrancePrecip")),
@@ -177,6 +181,7 @@ def merge_hourly_series(
                 "ukmoPrecip": _safe_float(raw.get("ukmoPrecip")),
                 "gemPrecip": _safe_float(raw.get("gemPrecip")),
                 "wn3PrecipMean": wn3_p,
+                "cloudCoverLow": _safe_float(raw.get("cloudCoverLow")),
                 "ecmwfOpenDataPrecip": _safe_float(raw.get("ecmwfPrecipMmHr")),
                 "source": source_label,
             }
@@ -195,9 +200,9 @@ def detect_rain_windows(
         return []
 
     is_rain = [
-        (r.get("precipProb", 0) >= prob_threshold)
+        ((r.get("precipProb") or 0) >= prob_threshold)
         or (r.get("precipP90", 0.0) >= mm_p90_threshold)
-        or (r.get("precipMean", 0.0) >= 0.1)
+        or ((r.get("precipMean") or 0) >= 0.1)
         for r in rows
     ]
 
@@ -257,6 +262,7 @@ def _summarize_slice(rows: list[dict[str, Any]], label: str, today_date) -> dict
         "gfs": "gfsPrecip",           # NOAA / USA
         "ecmwfIfs": "ecmwfIfsPrecip", # ECMWF IFS / Europe
         "ecmwfAifs": "ecmwfAifsPrecip",# ECMWF AIFS / Europe (AI)
+        "cma": "cmaPrecip",
         "icon": "iconPrecip",          # DWD / Germany
         "knmi": "knmiPrecip",          # KNMI / Netherlands
         "meteofrance": "meteofrancePrecip", # Météo-France / France
@@ -276,9 +282,9 @@ def _summarize_slice(rows: list[dict[str, Any]], label: str, today_date) -> dict
     rain_hours = sum(
         1
         for r in rows
-        if (r.get("precipProb", 0) >= 25)
+        if ((r.get("precipProb") or 0) >= 25)
         or (r.get("precipP90", 0.0) >= 0.2)
-        or (r.get("precipMean", 0.0) >= 0.1)
+        or ((r.get("precipMean") or 0) >= 0.1)
     )
     return {
         "label": label,
@@ -305,7 +311,7 @@ def build_horizons_summary(series: list[dict[str, Any]], now_lima: datetime) -> 
     future = [(dt, r) for dt, r in parsed if dt >= anchor]
 
     today_rows = [r for dt, r in future if dt.date() == today_date]
-    tonight_rows = [r for dt, r in future if dt.date() == today_date and dt.hour >= 18]
+    tonight_rows = [r for dt, r in future if (dt.date() == today_date and dt.hour >= 18) or (dt.date() == tomorrow_date and dt.hour < 6)]
     full_today_rows = [r for dt, r in parsed if dt.date() == today_date]
 
     tomorrow_rows = [r for dt, r in future if dt.date() == tomorrow_date]
@@ -315,7 +321,7 @@ def build_horizons_summary(series: list[dict[str, Any]], now_lima: datetime) -> 
     h7_rows = [r for dt, r in future if dt < anchor + timedelta(hours=168)]
 
     today_summary = _summarize_slice(today_rows, "Hoy (resto del día)", today_date)
-    today_summary["tonight"] = _summarize_slice(tonight_rows, "Esta noche (18:00–23:59)", today_date)
+    today_summary["tonight"] = _summarize_slice(tonight_rows, "Esta noche (18:00–06:00)", today_date)
     today_summary["fullDay"] = _summarize_slice(full_today_rows, "Hoy (día completo)", today_date)
 
     tomorrow_summary = _summarize_slice(tomorrow_rows, "Mañana (1 día)", today_date)
@@ -354,6 +360,15 @@ def build_daily_summary(series: list[dict[str, Any]], now_lima: datetime) -> lis
         temps = [r["tempMean"] for r in rows if r.get("tempMean") is not None]
         winds = [r["windMean"] for r in rows if r.get("windMean") is not None]
         summary = _summarize_slice(rows, label, today_date)
+        fields = {"GFS": "gfsPrecip", "IFS": "ecmwfIfsPrecip", "AIFS": "ecmwfAifsPrecip",
+                  "ICON": "iconPrecip", "ARPEGE": "meteofrancePrecip", "GSM": "jmaPrecip",
+                  "Met Office": "ukmoPrecip", "GEM": "gemPrecip", "CMA GRAPES": "cmaPrecip",
+                  "WeatherNext 3": "wn3PrecipMean"}
+        summary["completeModelTotals"] = {
+            name: round(sum(r[field] for r in rows), 3) for name, field in fields.items()
+            if len(rows) == 24 and all(r.get(field) is not None for r in rows)
+        }
+        summary["completeDay"] = len(rows) == 24 and all(r.get("precipMean") is not None for r in rows)
         summary["date"] = day_str
         summary["dayLabel"] = label
         summary["tempMin"] = round(min(temps), 1) if temps else None
@@ -380,7 +395,7 @@ def build_zone_summaries(grid_data: list[dict[str, Any]], now_lima: datetime) ->
             prob = max((int(h.get("precipProb") or 0) for _, h in items), default=0)
             return {"totalMm": mm, "maxProb": prob}
 
-        tonight_items = [(dt, h) for dt, h in future if dt.date() == today_date and dt.hour >= 18]
+        tonight_items = [(dt, h) for dt, h in future if (dt.date() == today_date and dt.hour >= 18) or (dt.date() == tomorrow_date and dt.hour < 6)]
         horizons = {
             "today": agg([(dt, h) for dt, h in future if dt.date() == today_date]),
             "tonight": agg(tonight_items),
@@ -464,7 +479,7 @@ def build_enhanced_alerts(
     tonight = horizons.get("today", {}).get("tonight", {})
     if tonight.get("maxProb", 0) >= THRESHOLDS["precip_watch_prob"] or tonight.get("totalMmP90", 0) >= 1.0:
         level = "warning" if tonight.get("maxProb", 0) >= THRESHOLDS["precip_warning_prob"] else "watch"
-        win_lbl = tonight["windows"][0]["label"] if tonight.get("windows") else "Esta noche (18:00–23:59)"
+        win_lbl = tonight["windows"][0]["label"] if tonight.get("windows") else "Esta noche (18:00–06:00)"
         alerts.append(
             {
                 "id": "tonight-rain",

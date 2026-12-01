@@ -14,30 +14,16 @@ ENSEMBLE_URL = "https://ensemble-api.open-meteo.com/v1/ensemble"
 DEFAULT_TIMEOUT_S = 20
 LIMA_OFFSET = "-05:00"
 
-# All globally available free NWP models (no API key required, CC-BY 4.0):
-# USA: NOAA/GFS  |  Europe: ECMWF IFS + AIFS, DWD ICON, KNMI, Météo-France
-# Japan: JMA GSM  |  Australia: BOM ACCESS-G  |  UK: Met Office
-# Canada: CMC GEM
+# Global feeds used in Peru. Only count a model when precipitation is present.
 MULTIMODEL_IDS = [
-    # United States
-    ("gfs_seamless", "gfsPrecip"),                 # NOAA GFS 0.25°
-    # Europe — ECMWF
-    ("ecmwf_ifs025", "ecmwfIfsPrecip"),            # ECMWF IFS ~9km
-    ("ecmwf_aifs025", "ecmwfAifsPrecip"),          # ECMWF AIFS (AI model)
-    # Europe — Germany
-    ("icon_seamless", "iconPrecip"),               # DWD ICON Global
-    # Europe — Netherlands
-    ("knmi_seamless", "knmiPrecip"),               # KNMI Harmonie-AROME
-    # Europe — France
-    ("meteofrance_seamless", "meteofrancePrecip"), # Météo-France ARPEGE
-    # Japan
-    ("jma_seamless", "jmaPrecip"),                 # JMA GSM
-    # Australia
-    ("bom_access_global", "bomPrecip"),            # BOM ACCESS-G
-    # United Kingdom
-    ("ukmo_seamless", "ukmoPrecip"),               # UK Met Office
-    # Canada
-    ("gem_seamless", "gemPrecip"),                 # CMC GEM
+    ("gfs_seamless", "gfsPrecip"),
+    ("ecmwf_ifs", "ecmwfIfsPrecip"),
+    ("ecmwf_aifs025_single", "ecmwfAifsPrecip"),
+    ("icon_seamless", "iconPrecip"),
+    ("meteofrance_seamless", "meteofrancePrecip"),
+    ("jma_seamless", "jmaPrecip"),
+    ("ukmo_seamless", "ukmoPrecip"),
+    ("gem_seamless", "gemPrecip"),
 ]
 
 TRUJILLO_ZONES = [
@@ -119,6 +105,30 @@ def fetch_open_meteo_multimodel(
     hourly = payload.get("hourly", {})
     times = hourly.get("time", [])
 
+    # Isolate the intermittently available CMA feed from the other centers.
+    cma = {}
+    try:
+        cma_params = {k: v for k, v in params.items() if k != "models"}
+        cma_params["hourly"] = "precipitation"
+        cma_hours = _get_json("https://api.open-meteo.com/v1/cma", cma_params,
+                              session=session, retries=0).get("hourly", {})
+        cma = dict(zip(cma_hours.get("time", []), cma_hours.get("precipitation", [])))
+    except (RuntimeError, ValueError):
+        pass
+
+    # Hourly WeatherNext 3 ensemble summaries, without Earth Engine credentials.
+    wn_by_time = {}
+    try:
+        wn_params = {**params, "models": "google_weathernext3_ensemble_mean",
+                     "hourly": "precipitation,cloud_cover_low"}
+        wn_hours = _get_json(ENSEMBLE_URL, wn_params, session=session, retries=0).get("hourly", {})
+        rain = wn_hours.get("precipitation", [])
+        cloud = wn_hours.get("cloud_cover_low", [])
+        wn_by_time = {t: (rain[i] if i < len(rain) else None, cloud[i] if i < len(cloud) else None)
+                      for i, t in enumerate(wn_hours.get("time", []))}
+    except (RuntimeError, ValueError):
+        pass
+
     rows: list[dict[str, Any]] = []
     active_models: set[str] = set()
     for idx, raw_t in enumerate(times):
@@ -133,7 +143,7 @@ def fetch_open_meteo_multimodel(
             p_val = (hourly.get(f"precipitation_{model_id}") or [None] * len(times))[idx]
             pr_val = (hourly.get(f"precipitation_probability_{model_id}") or [None] * len(times))[idx]
             w_val = (hourly.get(f"wind_speed_10m_{model_id}") or [None] * len(times))[idx]
-            if any(v is not None for v in (t_val, p_val, pr_val, w_val)):
+            if p_val is not None:
                 active_models.add(model_id)
             if t_val is not None:
                 temps.append(t_val)
@@ -145,7 +155,17 @@ def fetch_open_meteo_multimodel(
                 winds.append(w_val)
             per_model_precip[col_name] = round(float(p_val), 3) if p_val is not None else None
 
+        wn_mm, low_cloud = wn_by_time.get(raw_t, (None, None))
+        if wn_mm is not None:
+            active_models.add("google_weathernext3_ensemble_mean")
+        cma_value = cma.get(raw_t)
+        if cma_value is not None:
+            precips.append(cma_value)
+            active_models.add("cma_grapes_global")
         row = {
+            "cmaPrecip": cma_value,
+            "wn3PrecipMean": wn_mm,
+            "cloudCoverLow": low_cloud,
             "time": _to_lima_iso(raw_t),
             "tempMean": _mean_non_null(temps),
             "precipMean": _mean_non_null(precips),
@@ -242,8 +262,8 @@ def fetch_trujillo_grid(hours: int = 168, session: Any = None) -> list[dict[str,
             zone_hourly.append(
                 {
                     "time": _to_lima_iso(raw_t),
-                    "precipMm": p_mean if p_mean is not None else 0.0,
-                    "precipProb": round(pr_mean) if pr_mean is not None else 0,
+                    "precipMm": p_mean,
+                    "precipProb": round(pr_mean) if pr_mean is not None else None,
                 }
             )
         zones_out.append({**zone, "hourly": zone_hourly})

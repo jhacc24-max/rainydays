@@ -10,19 +10,15 @@
 // Constants
 // ═══════════════════════════════════════════════════════════════════════════
 
-const LAT   = -8.1116;
-const LON   = -79.0288;
+const LAT = RainWatch.point.lat;
+const LON = RainWatch.point.lon;
 const HOURS = 168;
 const LIMA_OFFSET = -5; // UTC-5
 
 const OPEN_METEO_FORECAST = 'https://api.open-meteo.com/v1/forecast';
 const OPEN_METEO_ENSEMBLE = 'https://ensemble-api.open-meteo.com/v1/ensemble';
 
-const MULTIMODEL_IDS = [
-  'gfs_seamless','ecmwf_ifs025','ecmwf_aifs025','icon_seamless',
-  'knmi_seamless','meteofrance_seamless','jma_seamless',
-  'bom_access_global','ukmo_seamless','gem_seamless',
-];
+const MULTIMODEL_IDS = Object.keys(RainWatch.feeds);
 
 const TRUJILLO_ZONES = [
   {id:'trujillo_centro', name:'Trujillo Centro',      lat:-8.1116, lon:-79.0288, zoneType:'costa'},
@@ -78,17 +74,25 @@ async function loadForecast() {
       const response = await fetch('./forecast.json', { cache: 'no-store' });
       if (!response.ok) throw new Error('Pronóstico publicado no disponible');
       forecast = await response.json();
-      if (!forecast.series?.length) throw new Error('Pronóstico vacío');
+      if (!forecast.series?.length || !RainWatch.current(forecast,Date.now())) throw new Error('Pronóstico vacío');
     } catch (_) {
-      forecast = await buildForecastFromOpenMeteo();
-      saveHistoryToLocalStorage(forecast);
-      forecast.todayComparison = buildComparisonFromLocalStorage();
+      const cached=forecast;
+      try {
+        forecast = await buildForecastFromOpenMeteo();
+        saveHistoryToLocalStorage(forecast);
+        forecast.todayComparison = buildComparisonFromLocalStorage();
+      } catch (error) {
+        if (!cached?.series?.length || cached.alertSchema!==1 || RainWatch.distance(cached.location)>=0.1) throw error;
+        forecast=cached;
+      }
     }
     gData = forecast;
     render();
     setRefreshStatus('');
   } catch (err) {
     console.error('loadForecast failed:', err);
+    el('watch-headline').textContent='Sin pronóstico actualizado';
+    el('personal-alerts').textContent='Sin datos para evaluar tus avisos.';
     setRefreshStatus('No se pudo actualizar');
   }
 }
@@ -115,7 +119,7 @@ async function refreshNow() {
 function setAutoRefresh(seconds) {
   if (gAutoTimer) clearInterval(gAutoTimer);
   const s = parseInt(seconds, 10);
-  if (s > 0) gAutoTimer = setInterval(loadForecast, s * 1000);
+  if (s > 0) gAutoTimer = setInterval(()=>{loadForecast();station();}, s * 1000);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -123,8 +127,7 @@ function setAutoRefresh(seconds) {
 // ═══════════════════════════════════════════════════════════════════════════
 
 async function buildForecastFromOpenMeteo() {
-  const nowLima = nowInLima();
-  const baseTime = floorHour(nowLima);
+  const baseTime = floorHour(new Date());
 
   // --- Multi-model ---
   const multiParams = new URLSearchParams({
@@ -137,7 +140,16 @@ async function buildForecastFromOpenMeteo() {
   // --- Ensemble (ECMWF 50 members) ---
   const ensResp = await fetch(
     `${OPEN_METEO_ENSEMBLE}?latitude=${LAT}&longitude=${LON}&hourly=precipitation&models=ecmwf_ifs025&timezone=America%2FLima&forecast_days=8`
-  ).then(r => r.json());
+  ).then(r => r.json()).catch(() => ({}));
+  const cmaParams = new URLSearchParams(multiParams);
+  cmaParams.delete('models');
+  cmaParams.set('hourly','precipitation');
+  const cma = await fetch('https://api.open-meteo.com/v1/cma?'+cmaParams)
+    .then(r=>r.json()).catch(()=>({}));
+  const wnParams = new URLSearchParams({...Object.fromEntries(cmaParams),models:'google_weathernext3_ensemble_mean',hourly:'precipitation,cloud_cover_low'});
+  const wn = await fetch(OPEN_METEO_ENSEMBLE+'?'+wnParams).then(r=>r.json()).catch(()=>({}));
+  const wnByTime = new Map((wn.hourly?.time || []).map((t,i)=>[t,i]));
+  const cmaByTime = new Map((cma.hourly?.time || []).map((t,i)=>[t,cma.hourly.precipitation?.[i]]));
 
   // --- Zone grid (batch) ---
   const gridParams = new URLSearchParams({
@@ -146,10 +158,8 @@ async function buildForecastFromOpenMeteo() {
     hourly: 'precipitation,precipitation_probability',
     timezone: 'America/Lima', forecast_days: 8,
   });
-  const gridResp = await fetch(`${OPEN_METEO_FORECAST}?${gridParams}`).then(r => r.json());
-  if (!Array.isArray(gridResp) || gridResp.length !== TRUJILLO_ZONES.length) {
-    throw new Error('Datos de zonas incompletos');
-  }
+  const gridResp = await fetch(`${OPEN_METEO_FORECAST}?${gridParams}`).then(r => r.json()).catch(()=>[]);
+
 
   // Build series
   const times = multiResp.hourly?.time || [];
@@ -158,39 +168,42 @@ async function buildForecastFromOpenMeteo() {
     const vals = MULTIMODEL_IDS
       .map(m => multiResp.hourly?.[`precipitation_${m}`]?.[i] ?? null)
       .filter(v => v !== null && !isNaN(v));
-    const mean = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : 0;
-    const prob = multiResp.hourly?.[`precipitation_probability`]?.[i] ?? (mean >= 0.1 ? 50 : 0);
-
-    // Ensemble percentiles (approximate from member list)
-    const membKeys = Object.keys(ensResp.hourly || {}).filter(k => k.startsWith('precipitation_member'));
-    const membVals = membKeys.map(k => ensResp.hourly[k]?.[i] ?? 0).sort((a,b)=>a-b);
+    const cmaMm = cmaByTime.get(t);
+    if (Number.isFinite(cmaMm)) vals.push(cmaMm);
+    const wnIndex=wnByTime.get(t);
+    const wnMm=wn.hourly?.precipitation?.[wnIndex];
+    if (Number.isFinite(wnMm)) vals.push(wnMm);
+    const mean = vals.length ? vals.reduce((a,b)=>a+b,0)/vals.length : null;
+    const ensIndex = ensResp.hourly?.time?.indexOf(t) ?? -1;
+    const membVals = Object.entries(ensResp.hourly || {})
+      .filter(([k])=>k==='precipitation' || k.startsWith('precipitation_member'))
+      .map(([,v])=>v[ensIndex]).filter(Number.isFinite).sort((a,b)=>a-b);
+    const probs = MULTIMODEL_IDS.map(m=>multiResp.hourly?.['precipitation_probability_'+m]?.[i]).filter(Number.isFinite);
+    const prob = membVals.length ? 100*membVals.filter(mm=>mm>=0.1).length/membVals.length :
+      probs.length ? probs.reduce((a,b)=>a+b,0)/probs.length : null;
     const p10 = membVals[Math.floor(membVals.length * 0.1)] ?? mean * 0.4;
     const p50 = membVals[Math.floor(membVals.length * 0.5)] ?? mean;
     const p90 = membVals[Math.floor(membVals.length * 0.9)] ?? mean * 1.5;
 
-    const row = { time: t };
-    MULTIMODEL_IDS.forEach((m, mi) => {
-      const keyMap = {
-        gfs_seamless:'gfsPrecip', ecmwf_ifs025:'ecmwfIfsPrecip', ecmwf_aifs025:'ecmwfAifsPrecip',
-        icon_seamless:'iconPrecip', knmi_seamless:'knmiPrecip', meteofrance_seamless:'meteofrancePrecip',
-        jma_seamless:'jmaPrecip', bom_access_global:'bomPrecip', ukmo_seamless:'ukmoPrecip', gem_seamless:'gemPrecip',
-      };
+    const row = { time:t+'-05:00', cmaPrecip:cmaMm,wn3PrecipMean:wnMm,cloudCoverLow:wn.hourly?.cloud_cover_low?.[wnIndex] };
+    MULTIMODEL_IDS.forEach(m => {
+      const keyMap = RainWatch.feeds;
       const v = multiResp.hourly?.[`precipitation_${m}`]?.[i];
       if (v != null) row[keyMap[m]] = v;
     });
     return { ...row, precipMean: round2(mean), precipP10: round2(p10), precipP50: round2(p50),
-             precipP90: round2(p90), precipProb: Math.round(prob),
+             precipP90: round2(p90), precipProb: prob==null ? null : Math.round(prob),
              tempMean: null, windMean: null, source: 'open_meteo_client' };
   });
 
   // Build zones
   const zones = TRUJILLO_ZONES.map((z, zi) => {
-    const zData = Array.isArray(gridResp) ? gridResp[zi] : gridResp;
+    const zData = gridResp?.[zi];
     const zTimes = zData?.hourly?.time || [];
     const hourly = zTimes.map((t, ti) => ({
-      time: t,
-      precipMm: zData?.hourly?.precipitation?.[ti] ?? 0,
-      precipProb: zData?.hourly?.precipitation_probability?.[ti] ?? 0,
+      time: t+'-05:00',
+      precipMm: zData?.hourly?.precipitation?.[ti] ?? null,
+      precipProb: zData?.hourly?.precipitation_probability?.[ti] ?? null,
     }));
     return { ...z, hourly };
   });
@@ -200,10 +213,10 @@ async function buildForecastFromOpenMeteo() {
   const dailySummary = buildDailySummary(series, baseTime);
   const zonesOut = buildZoneSummaries(zones, baseTime);
   const alerts = buildAlerts(horizons, zonesOut);
-  const generatedAt = baseTime.toISOString();
+  const generatedAt = new Date().toISOString();
 
   return {
-    generatedAt,
+    generatedAt, alertSchema:1,
     location: { name:'Trujillo, La Libertad, Perú', lat: LAT, lon: LON, tz:'America/Lima', utcOffset:-5 },
     sourcesStatus: { openMeteo: { status:'ok', mode:'client', rows: series.length } },
     horizons, dailySummary,
@@ -247,7 +260,7 @@ function summarizeSlice(rows, label) {
   const windows = detectWindows(rows);
 
   const modelCols = {gfs:'gfsPrecip',ecmwfIfs:'ecmwfIfsPrecip',ecmwfAifs:'ecmwfAifsPrecip',
-    icon:'iconPrecip',knmi:'knmiPrecip',meteofrance:'meteofrancePrecip',
+    wn3:'wn3PrecipMean',cma:'cmaPrecip',icon:'iconPrecip',knmi:'knmiPrecip',meteofrance:'meteofrancePrecip',
     jma:'jmaPrecip',bom:'bomPrecip',ukmo:'ukmoPrecip',gem:'gemPrecip'};
   const modelTotals = {};
   for (const [k,col] of Object.entries(modelCols)) {
@@ -287,8 +300,8 @@ function detectWindows(rows) {
 
 function fmtWindow(startTs, endTs) {
   const s = new Date(startTs); const e = new Date(endTs);
-  const sh = String(s.getUTCHours()).padStart(2,'0');
-  const eh = String((e.getUTCHours()+1) % 24).padStart(2,'0');
+  const sh = String((s.getUTCHours()+19)%24).padStart(2,'0');
+  const eh = String((e.getUTCHours()+20) % 24).padStart(2,'0');
   return `${sh}:00–${eh}:00`;
 }
 
@@ -303,7 +316,7 @@ function computeConsensus(totals) {
 }
 
 function buildHorizons(series, baseTime) {
-  const todayStart = new Date(baseTime); todayStart.setUTCHours(0,0,0,0);
+  const todayStart = new Date(RainWatch.date(baseTime)+'T00:00:00-05:00');
   const tomorrowStart = new Date(todayStart.getTime() + 86400000);
   const h72  = new Date(baseTime.getTime() + 72  * 3600000);
   const h120 = new Date(baseTime.getTime() + 120 * 3600000);
@@ -311,7 +324,8 @@ function buildHorizons(series, baseTime) {
 
   const future = series.filter(r => new Date(r.time) >= baseTime);
   const todayRows    = future.filter(r => { const t=new Date(r.time); return t < tomorrowStart; });
-  const tonightRows  = todayRows.filter(r => new Date(r.time).getUTCHours() >= 23); // 18h Lima = 23h UTC
+  const evening=todayStart.getTime()+18*3600000, dawn=tomorrowStart.getTime()+6*3600000;
+  const tonightRows=future.filter(r=>Date.parse(r.time)>=evening && Date.parse(r.time)<dawn);
   const fullTodayRows = series.filter(r => { const t=new Date(r.time); return t>=todayStart && t<tomorrowStart; });
   const tomorrowRows = future.filter(r => { const t=new Date(r.time); return t>=tomorrowStart && t<new Date(tomorrowStart.getTime()+86400000); });
   const h3Rows  = future.filter(r => new Date(r.time) < h72);
@@ -319,7 +333,7 @@ function buildHorizons(series, baseTime) {
   const h7Rows  = future.filter(r => new Date(r.time) < h168);
 
   const today = summarizeSlice(todayRows, 'Hoy (resto del día)');
-  today.tonight = summarizeSlice(tonightRows, 'Esta noche (18:00–23:59)');
+  today.tonight = summarizeSlice(tonightRows, 'Esta noche (18:00–06:00)');
   today.fullDay = summarizeSlice(fullTodayRows, 'Hoy (día completo)');
   const d1 = summarizeSlice(tomorrowRows, 'Mañana (1 día)');
   d1.next24h = summarizeSlice(future.slice(0,24), 'Próximas 24 horas');
@@ -329,11 +343,11 @@ function buildHorizons(series, baseTime) {
 
 function buildDailySummary(series, baseTime) {
   const byDay = {};
-  const today = new Date(baseTime); today.setUTCHours(0,0,0,0);
+  const today = new Date(RainWatch.date(baseTime)+'T00:00:00-05:00');
   series.forEach(r => {
     const t = new Date(r.time);
     if (t < today) return;
-    const key = t.toISOString().slice(0,10);
+    const key = RainWatch.date(t);
     (byDay[key] = byDay[key]||[]).push(r);
   });
   const DAYS_ES = ['Lun','Mar','Mié','Jue','Vie','Sáb','Dom'];
@@ -356,7 +370,7 @@ function buildDailySummary(series, baseTime) {
 }
 
 function buildZoneSummaries(zones, baseTime) {
-  const todayStart = new Date(baseTime); todayStart.setUTCHours(0,0,0,0);
+  const todayStart = new Date(RainWatch.date(baseTime)+'T00:00:00-05:00');
   const tomorrowStart = new Date(todayStart.getTime()+86400000);
   return zones.map(z => {
     const future = z.hourly.filter(h => new Date(h.time) >= baseTime);
@@ -364,7 +378,7 @@ function buildZoneSummaries(zones, baseTime) {
       totalMm: round2(items.reduce((s,h)=>s+(h.precipMm||0),0)),
       maxProb: items.length ? Math.max(...items.map(h=>h.precipProb||0)) : 0,
     });
-    const tonight18 = future.filter(h => new Date(h.time).getUTCHours()>=23 && new Date(h.time)<tomorrowStart);
+    const tonight18 = future.filter(h => Date.parse(h.time)>=todayStart.getTime()+18*3600000 && Date.parse(h.time)<tomorrowStart.getTime()+6*3600000);
     return { ...z,
       horizons: {
         today:   agg(future.filter(h=>new Date(h.time)<tomorrowStart)),
@@ -417,7 +431,7 @@ function buildAlerts(horizons, zones) {
 // LocalStorage history (for standalone mode)
 // ═══════════════════════════════════════════════════════════════════════════
 
-const LS_KEY = 'trujillo_forecast_history';
+const LS_KEY = 'trujillo_ref_v1_history';
 
 function saveHistoryToLocalStorage(data) {
   try {
@@ -465,6 +479,7 @@ function buildComparisonFromLocalStorage() {
 
 function render() {
   if (!gData) return;
+  renderWatch();
   renderHeader();
   renderTodayCard();
   renderTab(gCurrentTab);
@@ -494,7 +509,7 @@ function renderTodayCard() {
 
   document.getElementById('today-mm').textContent   = fmt1(today.totalMmMean);
   document.getElementById('today-p90').textContent  = `P90: ${fmt1(today.totalMmP90)} mm`;
-  document.getElementById('today-prob').textContent = `${today.maxProb||0}%`;
+  document.getElementById('today-prob').textContent = gData.series.some(r=>r.time.slice(0,10)===RainWatch.date(Date.now()) && Date.parse(r.time)>=Date.now() && Number.isFinite(r.precipProb)) ? today.maxProb+' %' : 'Sin dato';
   document.getElementById('tonight-mm').textContent = fmt1(tonight.totalMmMean);
 
   const trend = cmp.trend || 'sin_historial';
@@ -572,7 +587,7 @@ function renderTab(period) {
     const tn = data.tonight;
     statsEl.innerHTML += `
       <div class="stat-box" style="grid-column:1/-1;border-left:3px solid var(--warn)">
-        <div class="label">Esta noche (18:00–23:59)</div>
+        <div class="label">Esta noche (18:00–06:00)</div>
         <div class="flex-row" style="gap:1rem;margin-top:.3rem">
           <span>Media: <strong>${fmt1(tn.totalMmMean)} mm</strong></span>
           <span>P90: <strong>${fmt1(tn.totalMmP90)} mm</strong></span>
@@ -603,7 +618,7 @@ function renderTab(period) {
   const mdEl = document.getElementById('hz-models');
   if (data.modelTotals && Object.keys(data.modelTotals).length) {
     const modelLabels = { gfs:'GFS (EE.UU)', ecmwfIfs:'ECMWF IFS', ecmwfAifs:'ECMWF AIFS (AI)',
-      icon:'ICON (Alemania)', knmi:'KNMI (Holanda)', meteofrance:'Météo-France',
+      cma:'CMA GRAPES (China)', icon:'ICON (Alemania)', knmi:'KNMI (Holanda)', meteofrance:'Météo-France',
       jma:'JMA (Japón)', bom:'BOM (Australia)', ukmo:'Met Office (UK)', gem:'GEM (Canadá)', wn3:'WeatherNext 3' };
     mdEl.innerHTML = `
       <div class="section-label">Desglose por modelo</div>
@@ -622,8 +637,7 @@ function renderChart(period) {
   if (!canvas) return;
   const ctx = canvas.getContext('2d');
   const series = gData.series || [];
-  const now = nowInLima();
-  const baseTime = floorHour(now);
+  const baseTime = floorHour(new Date());
 
   const hourLimit = { today:24, '1d':48, '3d':72, '5d':120, '7d':168 }[period]||168;
   const rows = series.filter(r => {
@@ -697,16 +711,16 @@ function renderChart(period) {
   ctx.stroke(); ctx.setLineDash([]);
 
   // Y axis labels
-  ctx.fillStyle='#6a85a8'; ctx.font='10px IBM Plex Mono,monospace'; ctx.textAlign='right';
+  ctx.fillStyle='#36516a'; ctx.font='10px IBM Plex Mono,monospace'; ctx.textAlign='right';
   [0, maxMm/2, maxMm].forEach(v => {
     ctx.fillText(fmt2(v)+'mm', pad.l-3, yOf(v)+3);
   });
 
   // X axis — show every 6h or 24h
-  ctx.textAlign='center'; ctx.fillStyle='#6a85a8';
+  ctx.textAlign='center'; ctx.fillStyle='#36516a';
   const step = rows.length > 72 ? 24 : 6;
   rows.forEach((r,i) => {
-    const h = new Date(r.time).getUTCHours();
+    const h = (new Date(r.time).getUTCHours()+19)%24;
     if (h % step === 0) {
       ctx.fillText(`${String(h).padStart(2,'0')}h`, xOf(i), H-6);
     }
@@ -731,7 +745,7 @@ function renderDailySummary() {
 }
 
 function renderAlerts() {
-  const alerts = gData.alerts || [];
+  const alerts = (gData.alerts || []).filter(a=>a.id!=='all-clear');
   document.getElementById('alerts-list').innerHTML = alerts.map(a => `
     <div class="alert-card ${a.level||'info'}">
       <div class="alert-icon">${ALERT_ICONS[a.level||'info']||'ℹ'}</div>
@@ -739,7 +753,7 @@ function renderAlerts() {
         <div class="title">${a.variable||''} · <span style="color:var(--muted);font-weight:400">${a.window||''}</span></div>
         <div class="msg">${a.message||''}</div>
       </div>
-      <div class="alert-conf">${a.confidence||0}%<br><small>${a.issuedFrom||''}</small></div>
+      <div class="alert-conf"><small>${a.issuedFrom||''}</small></div>
     </div>`).join('') || '<div class="no-rain">Sin alertas.</div>';
 }
 
@@ -763,9 +777,11 @@ function initMap() {
     document.getElementById('map-container').textContent = 'Mapa no disponible';
     return;
   }
-  gMap = L.map('map-container', { zoomControl: true }).setView([LAT, LON], 10);
+  gMap = L.map('map-container', { zoomControl: true }).setView([LAT, LON], 12);
+  L.circle([LAT,LON],{radius:RainWatch.radiusKm*1000,weight:1,fillOpacity:0.025,color:'#194f96'}).addTo(gMap);
+  L.marker([LAT,LON]).bindTooltip('Mi punto · VXP3+R3X',{permanent:true,direction:'top'}).addTo(gMap);
 
-  const dark = L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+  const dark = L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
     attribution:'© OpenStreetMap © CARTO', maxZoom:19,
   });
   const satellite = L.tileLayer(
@@ -777,7 +793,7 @@ function initMap() {
   });
 
   dark.addTo(gMap);
-  L.control.layers({'Oscuro':dark,'Satélite':satellite,'Topográfico':topo}).addTo(gMap);
+  L.control.layers({'Calles':dark,'Satélite':satellite,'Topográfico':topo}).addTo(gMap);
 
   // RainViewer radar overlay (loaded async)
   loadRainViewer();
@@ -848,6 +864,7 @@ function updateMapMarkers(period) {
           ${z.horizons?.['7d']?.totalMm!=null?`<tr><td>7 días</td><td>${fmt2(z.horizons['7d'].totalMm)} mm</td></tr>`:''}
         </table>
       </div>`;
+    marker.bindTooltip(z.name,{permanent:true,direction:'auto',className:'zone-name'});
     marker.bindPopup(popupHtml, { maxWidth:260 });
     marker.addTo(gMap);
     gMarkers.push(marker);

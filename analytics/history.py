@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -111,7 +112,17 @@ def update_and_compare_history(
     tmp_path.write_text(json.dumps(history, ensure_ascii=False, indent=2), encoding="utf-8")
     tmp_path.replace(path)
 
+    prior_day_forecasts = {}
+    for issued_day, runs in runs_by_date.items():
+        next_day = (date.fromisoformat(issued_day) + timedelta(days=1)).isoformat()
+        for run in runs:
+            prediction = run["targets"].get(next_day, {})
+            if prediction.get("completeDay") and prediction.get("totalMmMean") is not None:
+                prior_day_forecasts[next_day] = {"issued": run["generatedAt"], "mm": prediction["totalMmMean"],
+                                                 "models": prediction.get("models", {})}
+
     return {
+        "priorDayForecasts": prior_day_forecasts,
         "targetDate": today_str,
         "currentToday": cur_today,
         "yesterdayForToday": yesterday_for_today,

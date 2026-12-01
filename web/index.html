@@ -16,6 +16,7 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
 
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:wght@400;600;700&display=swap">
   <title>Lluvia Trujillo · 7 días</title>
 </head>
 <body>
@@ -23,7 +24,7 @@
 <!-- ══ Header ══════════════════════════════════════════════════════════════ -->
 <header>
   <div class="header-title">
-    <h1>🌧 Trujillo · La Libertad</h1>
+    <h1>Lluvia en Trujillo</h1>
     <div class="subtitle" id="last-updated">Cargando…</div>
   </div>
   <div class="header-actions">
@@ -32,7 +33,8 @@
     <select id="auto-refresh-sel" onchange="setAutoRefresh(this.value)" title="Auto-actualización">
       <option value="0">Auto: Off</option>
       <option value="3600">Cada 1h</option>
-      <option value="10800" selected>Cada 3h</option>
+      <option value="900" selected>Cada 15 min</option>
+      <option value="10800">Cada 3h</option>
     </select>
   </div>
 </header>
@@ -40,7 +42,16 @@
 <div id="offline-toast">📡 Sin conexión — mostrando caché</div>
 
 <!-- ══ Main ════════════════════════════════════════════════════════════════ -->
+<nav aria-label="Secciones" id="navigation">
+  <a href="#inicio">Mi pronóstico</a><a href="#mapa">Mapa</a><a href="#registro">Registro</a><a href="#avisos">Avisos</a>
+</nav>
 <main>
+<section class="card hero" id="inicio">
+  <h2>Mi pronóstico</h2><p>VXP3+R3X · Trujillo</p>
+  <h3 id="watch-headline" aria-live="polite">Buscando el pronóstico…</h3>
+  <p id="watch-detail"></p><div id="next-hours" class="hours"></div>
+  <a href="#avisos">Configurar avisos</a>
+</section>
 
   <!-- ── Today card ──────────────────────────────────────────────────────── -->
   <section class="card" id="today-card" style="grid-column:1/-1">
@@ -49,7 +60,7 @@
       <div class="today-metric">
         <div class="value" id="today-mm">—</div>
         <div class="unit">mm media hoy</div>
-        <div class="unit" id="today-p90" style="color:#ff9800"></div>
+        <div class="unit" id="today-p90" style="color:var(--warn)"></div>
       </div>
       <div class="today-metric">
         <div class="value" id="today-prob">—</div>
@@ -107,12 +118,16 @@
   </section>
 
   <!-- ── Map ──────────────────────────────────────────────────────────────── -->
-  <section class="card" id="map-section" style="grid-column:1/-1">
+  <section class="card" id="mapa" style="grid-column:1/-1">
     <div class="card-title flex-row" style="justify-content:space-between">
-      <span>Mapa de zonas · Trujillo</span>
+      <span>Mapa de lluvia y quebradas</span>
       <span style="font-size:.72rem;color:var(--muted)" id="map-period-label">Hoy</span>
     </div>
+    <p>El pin señala tu punto. El círculo marca 10 km. Cada etiqueta identifica una zona de pronóstico. Los triángulos señalan sectores de quebrada o cuenca.</p>
     <div id="map-container"></div>
+    <label>Ver zona <select id="zone-menu"><option value="">Mi punto · VXP3+R3X</option></select></label>
+    <p id="zone-info"></p>
+    <a href="https://www.senamhi.gob.pe/main.php?dp=la-libertad&amp;p=aviso-activacion-quebrada" target="_blank" rel="noopener">Posible activación de quebradas · SENAMHI La Libertad ↗</a>
     <div class="flex-row mt-1" style="gap:.5rem;font-size:.72rem;color:var(--muted)">
       <span>Período mapa:</span>
       <select id="map-period-sel" onchange="updateMapMarkers(this.value)" style="font-size:.72rem;padding:.2rem .4rem;min-height:28px">
@@ -123,15 +138,26 @@
         <option value="5d">5 días</option>
         <option value="7d">7 días</option>
       </select>
-      <span>&#9679; &gt;5mm P90</span><span style="color:#ff9800">&#9679; 1–5mm</span>
-      <span style="color:#ffee58">&#9679; &lt;1mm</span><span style="color:#546e7a">&#9679; Sin lluvia</span>
+      <span>&#9679; ≥5 mm previstos</span><span style="color:var(--warn)">&#9679; 1–&lt;5 mm</span>
+      <span style="color:#694e05">&#9679; 0,1–&lt;1 mm</span><span style="color:#546e7a">&#9679; &lt;0,1 mm</span>
       <span style="color:#ef5350">▲ Quebrada</span>
     </div>
   </section>
 
   <!-- ── Alerts ───────────────────────────────────────────────────────────── -->
-  <section class="card" id="alerts-section">
-    <div class="card-title">Alertas activas</div>
+  <section class="card" id="registro">
+  <h2>Pronóstico y registro</h2><p>Compara la previsión guardada el día anterior con tu pluviómetro en VXP3+R3X. Usa el acumulado de medianoche a medianoche, hora de Perú.</p>
+  <form id="gauge-form"><label>Día observado <input type="date" id="gauge-date" required></label>
+  <label>Medido en el punto (mm) <input id="gauge-mm" type="number" min="0" step="0.01" required></label><button>Guardar medición</button></form>
+  <p id="comparison" aria-live="polite"></p><ul id="model-record" aria-label="Previsión del día anterior por modelo"></ul>
+  <h3>Estación de Huanchaco · SPRU</h3><p id="station-status">Buscando observación del aeropuerto…</p>
+  <a href="https://aviationweather.gov/data/metar/?id=SPRU" target="_blank" rel="noopener">Ver reporte de la estación ↗</a>
+</section>
+<section class="card" id="avisos">
+    <h2>Avisos de lluvia</h2><p>Próximas 3 y 5 horas, esta noche (18–06 h) y mañana. Se avisa por probabilidad horaria superior al 50 % o por al menos tres centros que prevén 0,1 mm o más en la misma hora y lugar.</p>
+    <div id="personal-alerts" aria-live="polite"></div>
+    <button id="enable-alerts">Activar avisos en este dispositivo</button><p id="permission-info">Con la web abierta. Para entrega con la web cerrada, el administrador puede configurar el canal ntfy.</p>
+    <div class="card-title">Otros indicadores del pronóstico</div>
     <div class="alerts-list" id="alerts-list"></div>
   </section>
 
@@ -145,9 +171,9 @@
            target="_blank" rel="noopener">
           ⚠ Aviso lluvias intensas 24h →
         </a>
-        <a href="https://observatorio.senamhi.gob.pe/#/radar"
+        <a href="https://www.senamhi.gob.pe/main.php?dp=piura&amp;p=satelites-RADAR"
            target="_blank" rel="noopener">
-          📡 Radar meteorológico →
+          Radar SENAMHI Piura · alcance hasta 250 km, Trujillo fuera de cobertura ↗
         </a>
         <a href="https://www.senamhi.gob.pe/?p=pronostico-detalle-local&loc=0010"
            target="_blank" rel="noopener">
@@ -164,10 +190,8 @@
       <div class="sources-wrap" id="sources-status-wrap">—</div>
     </div>
     <div class="mt-2" style="font-size:.7rem;color:var(--muted);line-height:1.5">
-      Modelos: GFS (EE.UU) · ECMWF IFS+AIFS (Europa) · ICON (Alemania) · KNMI (Holanda)
-      · Météo-France · JMA (Japón) · BOM (Australia) · UKMO (UK) · GEM (Canadá)<br>
-      Datos vía <a href="https://open-meteo.com" target="_blank" rel="noopener" style="color:var(--accent2)">Open-Meteo</a>
-      (CC-BY 4.0) · 100% gratuito · Sin API key
+      Pronósticos vía <a href="https://open-meteo.com/en/pricing" target="_blank" rel="noopener">Open-Meteo · uso gratuito no comercial con límites</a>.
+      El desglose por modelo muestra los que aportan precipitación en el período seleccionado.
     </div>
   </section>
 
@@ -175,6 +199,8 @@
 
 <!-- Leaflet JS -->
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+<script src="rain-watch.js"></script>
+<script src="watch-ui.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

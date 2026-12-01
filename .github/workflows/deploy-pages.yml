@@ -4,7 +4,7 @@ on:
   push:
     branches: ["main"]
   schedule:
-    - cron: "0 */3 * * *"
+    - cron: "17 * * * *"
   workflow_dispatch:
 
 permissions:
@@ -34,9 +34,38 @@ jobs:
       - name: Test forecast pipeline
         run: python -m unittest discover -v
 
+      - name: Test rain alert rules
+        run: node --test tests/rain-watch.test.cjs
+
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            rain-sent.json
+            forecast_history.json
+          key: rain-point-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: rain-point-v1-
+
       - name: Generate fresh forecast.json (non-fatal fallback to committed file)
         run: |
           python weathernext_pipeline.py --hours 168 --out web/forecast.json || cp forecast.json web/forecast.json
+
+      - name: Fetch airport observation
+        run: |
+          curl -fsS --max-time 15 -A 'Rainydays weather dashboard' 'https://aviationweather.gov/api/data/metar?ids=SPRU&format=json&hours=6' -o metar.json &&
+            jq 'map(select(.icaoId=="SPRU")) | max_by(.obsTime)' metar.json > web/observation.json || echo '{}' > web/observation.json
+
+      - name: Send subscribed phone alerts
+        continue-on-error: true
+        env:
+          RAIN_NTFY_TOPIC: ${{ secrets.RAIN_NTFY_TOPIC }}
+        run: node scripts/send-alerts.cjs
+
+      - uses: actions/cache/save@v4
+        with:
+          path: |
+            rain-sent.json
+            forecast_history.json
+          key: rain-point-v1-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Setup Pages
         uses: actions/configure-pages@v5

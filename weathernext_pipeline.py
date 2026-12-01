@@ -1,7 +1,7 @@
 """
 Pipeline de pronóstico de lluvia multi-modelo para Trujillo, La Libertad, Perú.
 
-Usa 10 modelos gratuitos globales (JMA, BOM, ECMWF, GFS, ICON, KNMI, Météo-France,
+Usa modelos globales (JMA, ECMWF, GFS, ICON, Météo-France,
 UKMO, GEM) + ensemble ECMWF 50 miembros vía Open-Meteo (sin API key),
 ECMWF Open Data, y GEE/WeatherNext 3 de forma opcional y no-bloqueante.
 
@@ -47,8 +47,8 @@ from analytics.rain_summary import (
 from analytics.history import update_and_compare_history
 
 LIMA_TZ = timezone(timedelta(hours=-5))
-DEFAULT_LAT = -8.1116
-DEFAULT_LON = -79.0288
+DEFAULT_LAT = -8.1128875
+DEFAULT_LON = -79.047265625
 DEFAULT_HOURS = 168
 DEFAULT_OUT = "forecast.json"
 DEFAULT_HISTORY = "forecast_history.json"
@@ -209,6 +209,8 @@ def run_pipeline(
             "totalMmMean": d.get("totalMmMean"),
             "totalMmP90": d.get("totalMmP90"),
             "maxProb": d.get("maxProb"),
+            "completeDay": d.get("completeDay", False),
+            "models": d.get("completeModelTotals", {}),
         }
         for d in daily_summary
         if "date" in d
@@ -235,6 +237,7 @@ def run_pipeline(
     # ------------------------------------------------------------------
     forecast: dict[str, Any] = {
         "generatedAt": generated_at,
+        "alertSchema": 1,
         "location": {
             "name": "Trujillo, La Libertad, Perú",
             "lat": lat,
