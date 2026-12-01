@@ -30,6 +30,8 @@ MIME = {
     ".json": "application/json; charset=utf-8",
     ".webmanifest": "application/manifest+json",
     ".png": "image/png",
+    ".webp": "image/webp",
+    ".apk": "application/vnd.android.package-archive",
     ".ico": "image/x-icon",
     ".txt": "text/plain; charset=utf-8",
     ".map": "application/json",

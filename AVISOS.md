@@ -22,12 +22,12 @@ Con Python 3.12 instala pandas y requests, ejecuta `python weathernext_pipeline.
 
 ## Aplicar el paquete de actualización
 
-Guarda `rainydays-alertas.bundle` junto a la carpeta clonada del repositorio. Desde esa carpeta, con tus cambios locales guardados, ejecuta:
+Guarda `rainydays-visual.bundle` junto a la carpeta clonada del repositorio. Desde esa carpeta, con tus cambios locales guardados, ejecuta:
 
 ```powershell
 git switch main
 git pull --ff-only
-git fetch ../rainydays-alertas.bundle refs/heads/trujillo-alertas
+git fetch ../rainydays-visual.bundle refs/heads/rainydays-visual
 git merge --ff-only FETCH_HEAD
 git push origin main
 ```

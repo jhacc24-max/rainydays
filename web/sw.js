@@ -1,11 +1,12 @@
 // Service Worker — Lluvia Trujillo PWA
 // Cache-first for app shell, network-first for data
 
-const CACHE_NAME = 'lluvia-tru-v5';
+const CACHE_NAME = 'lluvia-tru-v6';
 const APP_SHELL = [
   './',
   './index.html',
   './styles.css',
+  './art/costa.webp', './dashboard.js', './dashboard.css',
   './app.js', './rain-watch.js', './watch-ui.js',
   './manifest.webmanifest',
   './icons/icon-192.png',

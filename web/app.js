@@ -51,10 +51,10 @@ let gRainViewer  = null;   // {past:[...], nowcast:[...]}
 // ═══════════════════════════════════════════════════════════════════════════
 
 document.addEventListener('DOMContentLoaded', () => {
-  if ('serviceWorker' in navigator) {
+  if (!window.RAIN_PACKAGED && 'serviceWorker' in navigator) {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
   }
-  initMap();
+  setupDashboard();
   loadForecast();
   setAutoRefresh(document.getElementById('auto-refresh-sel').value);
 
@@ -68,10 +68,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
 async function loadForecast() {
   setRefreshStatus('⟳');
+  if (!gData && window.RAIN_SNAPSHOT) { gData=window.RAIN_SNAPSHOT; render(); }
   try {
     let forecast;
     try {
-      const response = await fetch('./forecast.json', { cache: 'no-store' });
+      const response = await fetch(weatherFile('forecast.json'), { cache: 'no-store', signal:typeof AbortSignal.timeout==='function' ? AbortSignal.timeout(10000) : undefined });
       if (!response.ok) throw new Error('Pronóstico publicado no disponible');
       forecast = await response.json();
       if (!forecast.series?.length || !RainWatch.current(forecast,Date.now())) throw new Error('Pronóstico vacío');
@@ -91,7 +92,7 @@ async function loadForecast() {
     setRefreshStatus('');
   } catch (err) {
     console.error('loadForecast failed:', err);
-    el('watch-headline').textContent='Sin pronóstico actualizado';
+    if (!gData) el('watch-headline').textContent='Sin pronóstico actualizado';
     el('personal-alerts').textContent='Sin datos para evaluar tus avisos.';
     setRefreshStatus('No se pudo actualizar');
   }
@@ -102,7 +103,7 @@ async function refreshNow() {
   if (button.disabled) return;
   button.disabled = true;
   try {
-    if (!location.hostname.endsWith('.github.io')) {
+    if (!window.RAIN_PACKAGED && !location.hostname.endsWith('.github.io')) {
       const response = await fetch('./api/refresh', { method: 'POST' });
       if (!response.ok && ![404, 405, 501].includes(response.status)) {
         throw new Error('No se pudo generar el pronóstico');
@@ -632,100 +633,7 @@ function renderTab(period) {
   }
 }
 
-function renderChart(period) {
-  const canvas = document.getElementById('rain-chart');
-  if (!canvas) return;
-  const ctx = canvas.getContext('2d');
-  const series = gData.series || [];
-  const baseTime = floorHour(new Date());
-
-  const hourLimit = { today:24, '1d':48, '3d':72, '5d':120, '7d':168 }[period]||168;
-  const rows = series.filter(r => {
-    const t = new Date(r.time);
-    return t >= baseTime && t < new Date(baseTime.getTime() + hourLimit * 3600000);
-  }).slice(0, 168);
-
-  if (!rows.length) { ctx.clearRect(0,0,canvas.width,canvas.height); return; }
-
-  // Responsive canvas
-  const W = canvas.clientWidth || 600;
-  const H = 160;
-  canvas.width = W; canvas.height = H;
-  ctx.clearRect(0,0,W,H);
-
-  const pad = { l:36, r:8, t:8, b:28 };
-  const cW = W - pad.l - pad.r;
-  const cH = H - pad.t - pad.b;
-
-  const mmVals = rows.map(r => r.precipP90||0);
-  const maxMm = Math.max(...mmVals, 0.5);
-
-  function xOf(i) { return pad.l + (i / (rows.length-1||1)) * cW; }
-  function yOf(mm) { return pad.t + cH - (mm/maxMm)*cH; }
-
-  // P10–P90 band
-  ctx.beginPath();
-  rows.forEach((r,i) => {
-    const x = xOf(i); const y = yOf(r.precipP90||0);
-    if (i===0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
-  });
-  for (let i=rows.length-1; i>=0; i--) {
-    ctx.lineTo(xOf(i), yOf(rows[i].precipP10||0));
-  }
-  ctx.closePath();
-  ctx.fillStyle = 'rgba(30,136,229,0.18)';
-  ctx.fill();
-
-  // Bars (precipMean)
-  const barW = Math.max(1, cW/rows.length - 1);
-  rows.forEach((r,i) => {
-    const mm = r.precipMean||0;
-    if (mm < 0.01) return;
-    const x = xOf(i) - barW/2;
-    const bH = (mm/maxMm)*cH;
-    const prob = r.precipProb||0;
-    const alpha = 0.4 + 0.6*(prob/100);
-    ctx.fillStyle = mm > 2 ? `rgba(239,83,80,${alpha})` :
-                    mm > 0.5 ? `rgba(255,152,0,${alpha})` :
-                               `rgba(66,165,245,${alpha})`;
-    ctx.fillRect(x, pad.t+cH-bH, barW, bH);
-  });
-
-  // P50 line
-  ctx.beginPath();
-  ctx.strokeStyle = '#42a5f5'; ctx.lineWidth = 1.5;
-  rows.forEach((r,i) => {
-    const x=xOf(i), y=yOf(r.precipP50||0);
-    if(i===0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
-  });
-  ctx.stroke();
-
-  // Prob% dashed line (secondary axis — simple overlay)
-  ctx.beginPath();
-  ctx.strokeStyle = 'rgba(255,238,88,0.5)'; ctx.lineWidth=1; ctx.setLineDash([3,3]);
-  rows.forEach((r,i) => {
-    const x=xOf(i), prob=r.precipProb||0;
-    const y = pad.t + cH - (prob/100)*cH;
-    if(i===0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
-  });
-  ctx.stroke(); ctx.setLineDash([]);
-
-  // Y axis labels
-  ctx.fillStyle='#36516a'; ctx.font='10px IBM Plex Mono,monospace'; ctx.textAlign='right';
-  [0, maxMm/2, maxMm].forEach(v => {
-    ctx.fillText(fmt2(v)+'mm', pad.l-3, yOf(v)+3);
-  });
-
-  // X axis — show every 6h or 24h
-  ctx.textAlign='center'; ctx.fillStyle='#36516a';
-  const step = rows.length > 72 ? 24 : 6;
-  rows.forEach((r,i) => {
-    const h = (new Date(r.time).getUTCHours()+19)%24;
-    if (h % step === 0) {
-      ctx.fillText(`${String(h).padStart(2,'0')}h`, xOf(i), H-6);
-    }
-  });
-}
+function renderChart(period) { drawWeatherPlot(period); }
 
 function renderDailySummary() {
   const tbody = document.getElementById('daily-tbody');
@@ -822,10 +730,10 @@ function addRainViewerLayer(rv) {
 }
 
 function updateMapMarkers(period) {
-  if (!gMap) return;
   document.getElementById('map-period-label').textContent =
     {today:'Hoy',tonight:'Esta noche','1d':'Mañana','3d':'3 días','5d':'5 días','7d':'7 días'}[period]||period;
 
+  if (!gMap) return;
   gMarkers.forEach(m => gMap.removeLayer(m));
   gMarkers = [];
   if (!gData || !gData.zones) return;

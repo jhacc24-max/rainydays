@@ -16,7 +16,7 @@ function showComparison() {
   if (reading!=null && prior) pieces.push('Diferencia (medido menos previsto): '+(reading-prior.mm).toFixed(2)+' mm.');
   el('comparison').textContent=pieces.join(' ');
   const modelRows=Object.entries(prior?.models || {}).sort((a,b)=>reading==null?0:Math.abs(a[1]-reading)-Math.abs(b[1]-reading));
-  el('model-record').replaceChildren(...modelRows.map(([model,mm])=>{
+  replaceContent(el('model-record'),...modelRows.map(([model,mm])=>{
     const p=document.createElement('li');
     p.textContent=model+' · '+mm.toFixed(2)+' mm previstos'+(reading==null?'':' · error absoluto '+Math.abs(mm-reading).toFixed(2)+' mm');
     return p;
@@ -43,6 +43,7 @@ function zoneInfo(move=false) {
   el('zone-info').textContent=selected ? selected.name+' · '+RainWatch.distance(selected).toFixed(1)+' km del punto · '+
     (selected.hourly?.length ? (selected.horizons?.[period]?.totalMm ?? '—')+' mm previstos en el período seleccionado.' : 'Sin pronóstico de zona.') :
     'Punto de referencia · VXP3+R3X, Trujillo.';
+  syncDistrictMap(move);
   if (move && gMap) gMap.setView(selected?[selected.lat,selected.lon]:[LAT,LON],13);
 }
 async function notifyDevice(alerts) {
@@ -64,11 +65,11 @@ function renderWatch() {
   el('watch-detail').textContent=first?.text || 'Vigilancia del punto y de las zonas consultadas a un máximo de 10 km.';
   const cloudHour=hours.find(r=>Number.isFinite(r.cloudCoverLow));
   if(cloudHour) el('watch-detail').textContent+=' Nubosidad baja prevista a las '+RainWatch.clock(cloudHour.time)+': '+Math.round(cloudHour.cloudCoverLow)+' % (WeatherNext 3).';
-  el('next-hours').replaceChildren(...hours.map(r=>{const s=document.createElement('span');s.textContent=RainWatch.clock(r.time)+' · '+(Number.isFinite(r.precipProb)?r.precipProb+' %':'Sin porcentaje');return s;}));
-  el('personal-alerts').replaceChildren(...alerts.map(a=>{const p=document.createElement('p');p.textContent=a.window+' · '+a.text;return p;}));
+  paintDashboard();
+  replaceContent(el('personal-alerts'),...alerts.map(a=>{const p=document.createElement('p');p.textContent=a.window+' · '+a.text;return p;}));
   if (!alerts.length) el('personal-alerts').textContent=ok?'Sin avisos que cumplan tus criterios.':'Pronóstico desactualizado.';
   const prior=el('zone-menu').value;
-  el('zone-menu').replaceChildren(new Option('Mi punto · VXP3+R3X',''),...(gData.zones||[]).map(z=>new Option(z.name,z.id)));
+  replaceContent(el('zone-menu'),new Option('Mi punto · VXP3+R3X',''),...TRUJILLO_ZONES.map(z=>new Option(z.name,z.id)));
   el('zone-menu').value=prior;
   zoneInfo();
   if (ok) snapshot(gData);
@@ -77,7 +78,7 @@ function renderWatch() {
 }
 async function station() {
   try {
-    const response=await fetch('./observation.json',{cache:'no-store'});
+    const response=await fetch(weatherFile('observation.json'),{cache:'no-store'});
     if (!response.ok) throw Error();
     const data=await response.json();
     if (!data.rawOb || !Number.isFinite(data.obsTime)) throw Error();
@@ -102,6 +103,11 @@ document.addEventListener('DOMContentLoaded',()=>{
   const toggle=el('enable-alerts');
   function caption(){toggle.textContent=saved('notify',false)?'Desactivar avisos en este dispositivo':'Activar avisos en este dispositivo';}
   caption();
+  if(window.RAIN_PACKAGED){
+    toggle.hidden=true;
+    toggle.style.display='none';
+    el('permission-info').textContent='Aquí verás los avisos del punto. Para recibirlos con la aplicación cerrada, configura ntfy.';
+  }
   toggle.onclick=async()=>{
     if(saved('notify',false)){remember('notify',false);caption();return;}
     if(!('Notification' in window) || !('serviceWorker' in navigator)){el('permission-info').textContent='Este navegador no admite avisos del sistema. Los avisos siguen visibles aquí.';return;}
