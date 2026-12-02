@@ -24,6 +24,8 @@ html = html.replace('src="art/costa.webp"', 'src="'+data_uri(web/'art/costa.webp
 html = re.sub(r'<link rel="(?:manifest|apple-touch-icon)"[^>]+>', '', html)
 html = html.replace('href="icons/icon-192.png"','href="'+data_uri(web/'icons/icon-192.png','image/png')+'"')
 bootstrap = 'window.RAIN_PACKAGED=true;'
+official = json.loads((web / 'senamhi.json').read_text(encoding='utf-8'))
+bootstrap += 'window.RAIN_SENAMHI=' + json.dumps(official).replace('<', '\\u003c') + ';'
 if args.forecast:
     snapshot=json.loads(args.forecast.read_text())
     if snapshot.get('alertSchema')==1:

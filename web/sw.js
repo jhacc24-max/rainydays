@@ -1,12 +1,12 @@
 // Service Worker — Lluvia Trujillo PWA
 // Cache-first for app shell, network-first for data
 
-const CACHE_NAME = 'lluvia-tru-v6';
+const CACHE_NAME = 'lluvia-tru-v7';
 const APP_SHELL = [
   './',
   './index.html',
   './styles.css',
-  './art/costa.webp', './dashboard.js', './dashboard.css',
+  './art/costa.webp', './dashboard.js', './senamhi.js', './dashboard.css',
   './app.js', './rain-watch.js', './watch-ui.js',
   './manifest.webmanifest',
   './icons/icon-192.png',
@@ -34,7 +34,7 @@ self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET' || url.origin !== self.location.origin ||
       !url.href.startsWith(self.registration.scope)) return;
   // Network-first for forecast data
-  if (url.pathname.endsWith('/forecast.json') || url.pathname.endsWith('/observation.json')) {
+  if (url.pathname.endsWith('/senamhi.json') || url.pathname.endsWith('/forecast.json') || url.pathname.endsWith('/observation.json')) {
     e.respondWith(
       fetch(e.request)
         .then(r => {

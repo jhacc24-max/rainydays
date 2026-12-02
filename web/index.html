@@ -43,7 +43,7 @@
 
 <!-- ══ Main ════════════════════════════════════════════════════════════════ -->
 <nav aria-label="Secciones" id="navigation">
-  <a href="#inicio">Inicio</a><a href="#horas">Por hora</a><a href="#mapa">Mapa</a><a href="#registro">Registro</a><a href="#avisos">Avisos</a>
+  <a href="#inicio">Inicio</a><a href="#senamhi">SENAMHI</a><a href="#horas">Por hora</a><a href="#mapa">Mapa</a><a href="#registro">Registro</a><a href="#avisos">Avisos</a>
 </nav>
 <main>
 <section class="card hero" id="inicio">
@@ -80,6 +80,15 @@
       <span style="color:#694e05">&#9679; 0,1–&lt;1 mm</span><span style="color:#316f78">&#9679; &lt;0,1 mm</span>
       <span style="color:#586367">● Sin datos</span>
     </div>
+  </section>
+  <section class="card" id="senamhi" aria-labelledby="official-heading">
+    <div class="official-header">
+      <h2 id="official-heading">SENAMHI · Trujillo a 3 días</h2>
+      <a href="https://observatorio.senamhi.gob.pe/" target="_blank" rel="noopener">Abrir Observatorio ↗</a>
+    </div>
+    <p id="official-stamp" aria-live="polite">Consultando la ficha del distrito…</p>
+    <div id="official-days"></div>
+    <p>El cielo y las temperaturas corresponden al distrito de Trujillo. Rainydays calcula la lluvia y las alertas para VXP3+R3X con los datos horarios de sus modelos.</p>
   </section>
   <!-- ── Today card ──────────────────────────────────────────────────────── -->
   <section class="card" id="today-card" style="grid-column:1/-1">
@@ -127,6 +136,7 @@
         <div id="weather-plot"></div><label class="chart-slider">Explorar hora <input id="chart-cursor" type="range" min="0" max="0" value="0"></label>
       </div>
       <div class="mt-2" id="hz-models"></div>
+      <a href="#senamhi">Comparar con SENAMHI · 3 días ↑</a>
     </div>
   </section>
 
@@ -208,5 +218,6 @@
 <script src="watch-ui.js"></script>
 <script src="app.js"></script>
 <script src="dashboard.js"></script>
+<script src="senamhi.js"></script>
 </body>
 </html>

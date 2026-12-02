@@ -1,0 +1,26 @@
+{
+  "source": "https://observatorio.senamhi.gob.pe/",
+  "district": "Trujillo",
+  "region": "La Libertad",
+  "checkedAt": "2026-12-02T10:44:19-05:00",
+  "days": [
+    {
+      "date": "2026-12-02",
+      "high": 29.0,
+      "low": 25.0,
+      "icon": "004"
+    },
+    {
+      "date": "2026-12-03",
+      "high": 30.0,
+      "low": 25.0,
+      "icon": "003"
+    },
+    {
+      "date": "2026-12-04",
+      "high": 31.0,
+      "low": 25.0,
+      "icon": "004"
+    }
+  ]
+}

@@ -22,14 +22,20 @@ Con Python 3.12 instala pandas y requests, ejecuta `python weathernext_pipeline.
 
 ## Aplicar el paquete de actualización
 
-Guarda `rainydays-visual.bundle` junto a la carpeta clonada del repositorio. Desde esa carpeta, con tus cambios locales guardados, ejecuta:
+Guarda `rainydays-senamhi.bundle` junto a la carpeta clonada del repositorio. Desde esa carpeta, con tus cambios locales guardados, ejecuta:
 
 ```powershell
 git switch main
 git pull --ff-only
-git fetch ../rainydays-visual.bundle refs/heads/rainydays-visual
+git fetch ../rainydays-senamhi.bundle refs/heads/rainydays-senamhi
 git merge --ff-only FETCH_HEAD
 git push origin main
 ```
 
 La pestaña Actions de GitHub muestra el resultado del despliegue. Si Git indica que las ramas han divergido, conserva los cambios publicados y revisa la integración antes de continuar.
+
+## SENAMHI a tres días
+
+El despliegue consulta las tres fechas del distrito de Trujillo en el Observatorio. Las temperaturas y los símbolos son del SENAMHI. El máximo horario de probabilidad y el acumulado de 24 horas son del pronóstico de Rainydays. La ficha diaria se excluye del cálculo de los votos horarios. Se conserva la hora de consulta y cada día caduca a medianoche en Perú.
+
+Para actualizar la ficha en el servidor local, con Google Chrome instalado, ejecuta `python -m pip install playwright tzdata` y `python scripts/senamhi.py`. Si cambia el visor o falla la consulta se conserva el archivo anterior. En GitHub Actions la consulta ocurre en el flujo de despliegue. El HTML independiente y el APK buscan las nuevas fichas en GitHub Pages.

@@ -67,6 +67,7 @@ document.addEventListener('DOMContentLoaded', () => {
 // ═══════════════════════════════════════════════════════════════════════════
 
 async function loadForecast() {
+  loadOfficial();
   setRefreshStatus('⟳');
   if (!gData && window.RAIN_SNAPSHOT) { gData=window.RAIN_SNAPSHOT; render(); }
   try {
@@ -482,6 +483,7 @@ function render() {
   if (!gData) return;
   renderWatch();
   renderHeader();
+  renderOfficial();
   renderTodayCard();
   renderTab(gCurrentTab);
   renderDailySummary();
